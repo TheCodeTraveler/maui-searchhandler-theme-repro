@@ -1,5 +1,7 @@
 # .NET MAUI: a SearchHandler keeps its light colors after a change to dark
 
+Repro for https://github.com/dotnet/maui/issues/42428.
+
 An `AppThemeBinding` on a `SearchHandler` sets the right color once and never follows a theme change. The same binding on a `SearchBar` does.
 
 Needs only the .NET SDK 11.0.100 ([global.json](global.json)): no workload, device or emulator. Uses Microsoft.Maui.Controls 11.0.20. All code is in [Program.cs](Program.cs). It checks the property values, not the pixels on a device.

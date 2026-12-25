@@ -1,0 +1,128 @@
+diff --git a/src/Controls/src/Core/BindableObject.cs b/src/Controls/src/Core/BindableObject.cs
+index 1d87635e..3356f0c2 100644
+--- a/src/Controls/src/Core/BindableObject.cs
++++ b/src/Controls/src/Core/BindableObject.cs
+@@ -1523,6 +1523,23 @@ namespace Microsoft.Maui.Controls
+ 				ApplyBinding(context, fromBindingContextChanged: false);
+ 		}
+ 
++		// AppThemeBinding hears of theme changes through its target's resources, which only an Element has.
++		internal void ReapplyAppThemeBindings()
++		{
++			List<BindablePropertyContext> contexts = null;
++			foreach (var context in _properties.Contexts)
++			{
++				if (context.Bindings.Count != 0 && context.Bindings.GetSpecificityAndValue().Value is AppThemeBinding)
++					(contexts ??= new()).Add(context);
++			}
++
++			if (contexts is null)
++				return;
++
++			foreach (var context in contexts)
++				ApplyBinding(context, fromBindingContextChanged: false);
++		}
++
+ 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+ 		void ApplyBinding(BindablePropertyContext context, bool fromBindingContextChanged)
+ 		{
+diff --git a/src/Controls/src/Core/Shell/SearchHandler.cs b/src/Controls/src/Core/Shell/SearchHandler.cs
+index 83a5ba15..790afbaf 100644
+--- a/src/Controls/src/Core/Shell/SearchHandler.cs
++++ b/src/Controls/src/Core/Shell/SearchHandler.cs
+@@ -4,6 +4,7 @@ using System.Collections;
+ using System.Collections.Generic;
+ using System.ComponentModel;
+ using System.Windows.Input;
++using Microsoft.Maui.ApplicationModel;
+ using Microsoft.Maui.Controls.Internals;
+ using Microsoft.Maui.Graphics;
+ using Microsoft.Maui.Devices;
+@@ -32,6 +33,19 @@ namespace Microsoft.Maui.Controls
+ #endif
+ 		}
+ 
++		AppTheme _ownerTheme;
++		Action<object, ResourcesChangedEventArgs> _ownerResourcesChangedHandler;
++
++		// The page or Shell that shows this search handler passes on its resource changes, because only an Element hears of them.
++		internal Action<object, ResourcesChangedEventArgs> OwnerResourcesChangedHandler
++			=> _ownerResourcesChangedHandler ??= OnOwnerResourcesChanged;
++
++		void OnOwnerResourcesChanged(object sender, ResourcesChangedEventArgs e)
++		{
++			if (AppThemeBinding.TryGetChangedTheme(e, ref _ownerTheme))
++				ReapplyAppThemeBindings();
++		}
++
+ 		// The shared character-spacing helpers require ITextStyle, which also requires a Font property.
+ 		Font ITextStyle.Font => this.ToFont();
+ 
+diff --git a/src/Controls/src/Core/Shell/Shell.cs b/src/Controls/src/Core/Shell/Shell.cs
+index 11d76bee..8bd79ddc 100644
+--- a/src/Controls/src/Core/Shell/Shell.cs
++++ b/src/Controls/src/Core/Shell/Shell.cs
+@@ -141,9 +141,15 @@ namespace Microsoft.Maui.Controls
+ 		static void OnSearchHandlerPropertyChanged(BindableObject bindable, object oldValue, object newValue)
+ 		{
+ 			if (oldValue is SearchHandler oldHandler)
++			{
++				(bindable as IElementDefinition)?.RemoveResourcesChangedListener(oldHandler.OwnerResourcesChangedHandler);
+ 				SetInheritedBindingContext(oldHandler, null);
++			}
+ 			if (newValue is SearchHandler newHandler)
++			{
++				(bindable as Element)?.AddResourceScopeChangedListener(newHandler.OwnerResourcesChangedHandler);
+ 				SetInheritedBindingContext(newHandler, bindable.BindingContext);
++			}
+ 		}
+ 
+ 		/// <summary>
+diff --git a/src/Controls/tests/Core.UnitTests/AppThemeTests.cs b/src/Controls/tests/Core.UnitTests/AppThemeTests.cs
+index e56d7377..352509d2 100644
+--- a/src/Controls/tests/Core.UnitTests/AppThemeTests.cs
++++ b/src/Controls/tests/Core.UnitTests/AppThemeTests.cs
+@@ -46,6 +46,43 @@ namespace Microsoft.Maui.Controls.Core.UnitTests
+ 			Assert.Equal(Colors.Red, label.TextColor);
+ 		}
+ 
++		[Theory]
++		[InlineData(true)]
++		[InlineData(false)]
++		public void ThemeChangeUpdatesSearchHandler(bool setOnShell)
++		{
++			var page = new ContentPage();
++			var shell = new Shell { Items = { new ShellContent { Content = page } } };
++			var searchHandler = new SearchHandler();
++			searchHandler.SetAppThemeColor(SearchHandler.TextColorProperty, Colors.Green, Colors.Red);
++			Shell.SetSearchHandler(setOnShell ? shell : page, searchHandler);
++			app.LoadPage(shell);
++			Assert.Equal(Colors.Green, searchHandler.TextColor);
++
++			SetAppTheme(AppTheme.Dark);
++			Assert.Equal(Colors.Red, searchHandler.TextColor);
++
++			SetAppTheme(AppTheme.Light);
++			Assert.Equal(Colors.Green, searchHandler.TextColor);
++		}
++
++		[Fact]
++		public void ThemeChangeUpdatesSearchHandlerThatIsSharedByTwoPages()
++		{
++			var firstPage = new ContentPage();
++			var secondPage = new ContentPage();
++			var searchHandler = new SearchHandler();
++			searchHandler.SetAppThemeColor(SearchHandler.TextColorProperty, Colors.Green, Colors.Red);
++			Shell.SetSearchHandler(firstPage, searchHandler);
++			Shell.SetSearchHandler(secondPage, searchHandler);
++			app.LoadPage(new Shell { Items = { new ShellContent { Content = firstPage }, new ShellContent { Content = secondPage } } });
++
++			Shell.SetSearchHandler(secondPage, null);
++			SetAppTheme(AppTheme.Dark);
++
++			Assert.Equal(Colors.Red, searchHandler.TextColor);
++		}
++
+ 		[Fact]
+ 		public void ThemeChangeUsingSetAppTheme()
+ 		{

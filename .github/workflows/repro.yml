@@ -1,0 +1,87 @@
+name: repro
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bug:
+    name: "bug: SearchHandler keeps its light colors"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: "The colors stay light after the change to dark"
+        run: |
+          dotnet run -c Release -- bug | tee run.log
+          grep -Fx 'bug: SearchHandler.TextColor | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: SearchHandler.PlaceholderColor | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: SearchHandler.BackgroundColor | light = #FFFFFF | after the change to dark = #FFFFFF' run.log
+          test "$(grep -c "^bug: " run.log)" = 3
+
+  control:
+    name: "control: SearchBar changes its colors"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: "The colors follow the theme"
+        run: |
+          dotnet run -c Release -- control | tee run.log
+          grep -Fx 'control: SearchBar.TextColor | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'control: SearchBar.PlaceholderColor | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'control: SearchBar.BackgroundColor | light = #FFFFFF | after the change to dark = #000000' run.log
+          test "$(grep -c "^control: " run.log)" = 3
+
+  workaround:
+    name: "workaround: set the colors in RequestedThemeChanged"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: "The colors follow the theme"
+        run: |
+          dotnet run -c Release -- workaround | tee run.log
+          grep -Fx 'workaround: SearchHandler.TextColor | light = #000000 | after the change to dark = #FFFFFF' run.log
+          test "$(grep -c "^workaround: " run.log)" = 1
+
+  regression:
+    name: "regression: 8.0.14 works, 8.0.20 does not"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: "MAUI 8.0.14 follows the theme"
+        run: |
+          dotnet run -c Release -p:MauiVersion=8.0.14 -- bug | tee run.log
+          grep -Fx 'bug: SearchHandler.TextColor | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'bug: SearchHandler.PlaceholderColor | light = #000000 | after the change to dark = #FFFFFF' run.log
+          grep -Fx 'bug: SearchHandler.BackgroundColor | light = #FFFFFF | after the change to dark = #000000' run.log
+          test "$(grep -c "^bug: " run.log)" = 3
+      - name: "MAUI 8.0.20 keeps the light colors"
+        run: |
+          dotnet run -c Release -p:MauiVersion=8.0.20 -- bug | tee run.log
+          grep -Fx 'bug: SearchHandler.TextColor | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: SearchHandler.PlaceholderColor | light = #000000 | after the change to dark = #000000' run.log
+          grep -Fx 'bug: SearchHandler.BackgroundColor | light = #FFFFFF | after the change to dark = #FFFFFF' run.log
+          test "$(grep -c "^bug: " run.log)" = 3
